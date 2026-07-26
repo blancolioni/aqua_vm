@@ -200,6 +200,11 @@ package body Aqua.Tests is
    procedure Test (CPU : in out Aqua.CPU.Instance'Class) is
    begin
 
+      --  The self-test pokes memory directly (addresses up to 0xEFFF, the
+      --  program at 0xC000 and char IO at 0xFFD2), so back the CPU with a
+      --  Test_Memory bus before anything touches Set_Word_8.
+      CPU.Attach_Bus (Create_Test_Memory (16#1_0000#));
+
       for Op in Word_8 loop
          declare
             Control : constant Aqua.Instruction.Control_Record :=
