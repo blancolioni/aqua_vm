@@ -207,20 +207,22 @@ package body Aqua.CPU is
                        Control.Negated xor
                            (case Control.Condition is
                                when Cond_Negative =>
-                                 YY >= 16#1000_0000#,
+                                 YY >= 16#8000_0000#,
                                when Cond_Zero     =>
                                  YY = 0,
                                when Cond_Positive =>
-                                 YY in 1 .. 16#1000_0000#,
+                                 YY in 1 .. 16#7FFF_FFFF#,
                                when Cond_Odd      =>
                                  YY mod 2 = 1);
             begin
-               Aqua.Logging.Log
-                 ("negated " & Control.Negated'Image
-                  & "; cond " & Control.Condition'Image
-                  & "; yy " & Aqua.Images.Hex_Image (YY)
-                  & "; zz " & Aqua.Images.Hex_Image (ZZ)
-                  & "; sat " & Sat'Image);
+               if Enable_Trace then
+                  Aqua.Logging.Log
+                    ("negated " & Control.Negated'Image
+                     & "; cond " & Control.Condition'Image
+                     & "; yy " & Aqua.Images.Hex_Image (YY)
+                     & "; zz " & Aqua.Images.Hex_Image (ZZ)
+                     & "; sat " & Sat'Image);
+               end if;
 
                if Sat then
                   This.Set_R (Register_Index (Rec.X), ZZ);
@@ -259,9 +261,11 @@ package body Aqua.CPU is
                   begin
                      This.State.G_J := This.State.PC;
                      This.State.Level := This.State.Level + 1;
-                     Aqua.Logging.Log
-                       ("pushj "
-                        & Aqua.Images.Hex_Image (Address));
+                     if Enable_Trace then
+                        Aqua.Logging.Log
+                          ("pushj "
+                           & Aqua.Images.Hex_Image (Address));
+                     end if;
                      This.Push (Register_Index (Rec.X));
                      This.State.PC := Address;
                      if Enable_Trace then
@@ -305,9 +309,11 @@ package body Aqua.CPU is
                   if Control.Push then
                      This.State.G_J := This.State.PC;
                      This.State.Level := This.State.Level + 1;
-                     Aqua.Logging.Log
-                       ("pushgo "
-                        & Aqua.Images.Hex_Image (Address));
+                     if Enable_Trace then
+                        Aqua.Logging.Log
+                          ("pushgo "
+                           & Aqua.Images.Hex_Image (Address));
+                     end if;
                      This.Push (Register_Index (Rec.X));
                      This.State.PC := Address;
 
@@ -379,8 +385,11 @@ package body Aqua.CPU is
                      This.Trace.Update (Rec.X, X);
                   end;
                when Pop =>
-                  Aqua.Logging.Log ("pop: rJ = "
-                                    & Aqua.Images.Hex_Image (This.State.G_J));
+                  if Enable_Trace then
+                     Aqua.Logging.Log
+                       ("pop: rJ = "
+                        & Aqua.Images.Hex_Image (This.State.G_J));
+                  end if;
                   This.Pop (Register_Index (Rec.X));
                   This.State.PC := This.State.G_J;
                   This.State.Level := Integer'Max (This.State.Level - 1, 0);
@@ -391,16 +400,18 @@ package body Aqua.CPU is
                              then 256 * Word_32 (Rec.Y) + Word_32 (Rec.Z)
                              else This.Get_R (Register_Index (Rec.Z)));
                   begin
-                     Aqua.Logging.Log
-                       (Global_Register_Name
-                          (Register_Index (Rec.X))
-                        & " <- "
-                        & (if Control.Immediate_Z
-                          then Aqua.Images.Hex_Image (ZZ)
-                          else Local_Register_Name
-                            (Register_Index (Rec.Z)))
-                        & " "
-                        & Aqua.Images.Hex_Image (ZZ));
+                     if Enable_Trace then
+                        Aqua.Logging.Log
+                          (Global_Register_Name
+                             (Register_Index (Rec.X))
+                           & " <- "
+                           & (if Control.Immediate_Z
+                             then Aqua.Images.Hex_Image (ZZ)
+                             else Local_Register_Name
+                               (Register_Index (Rec.Z)))
+                           & " "
+                           & Aqua.Images.Hex_Image (ZZ));
+                     end if;
                      This.Set_G (Register_Index (Rec.X mod 32), ZZ);
                   end;
 
@@ -436,7 +447,7 @@ package body Aqua.CPU is
 
       function Sign (X : Word_32) return Word_32
       is (if X = 0 then 0
-          elsif X < 16#1000_0000# then 1
+          elsif X < 16#8000_0000# then 1
           else 16#FFFF_FFFF#);
 
       function Shift_Left (X : Word_32; Bits : Natural) return Word_32;
@@ -464,7 +475,7 @@ package body Aqua.CPU is
       begin
          if Bits < 32 then
             if Unsigned
-              or else X < 16#1000_0000#
+              or else X < 16#8000_0000#
             then
                return X / 2 ** Bits;
             else
@@ -517,11 +528,11 @@ package body Aqua.CPU is
                 Negated xor
                     (case Condition is
                         when Cond_Negative =>
-                          Value >= 16#1000_0000#,
+                          Value >= 16#8000_0000#,
                         when Cond_Zero     =>
                           Value = 0,
                         when Cond_Positive =>
-                          Value in 1 .. 16#1000_0000#,
+                          Value in 1 .. 16#7FFF_FFFF#,
                         when Cond_Odd      =>
                           Value mod 2 = 1);
    begin
