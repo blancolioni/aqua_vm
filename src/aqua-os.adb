@@ -100,13 +100,30 @@ package body Aqua.OS is
          Bus.Install (D);
       end;
 
-      This.Protection := [
-                          (16#100#, 16#1FF#, (True, False, True)),
-                          (16#200#, 16#2FF#, (True, False, False)),
-                          (16#300#, 16#3FF#, (True, True, False)),
-                          (16#800#, 16#EFF#, (True, True, False)),
-                          (16#400#, 16#7FF#, (True, True, False))
-                         ];
+      --  Fill the flat protection table. Ranges are half-open
+      --  (Base .. Bound - 1), matching the old list-scan semantics.
+      --  Table defaults to all-False, so only protected ranges are set.
+      declare
+         procedure Protect
+           (Base, Bound : Virtual_Page_Address;
+            Bits        : Protection_Bits);
+
+         procedure Protect
+           (Base, Bound : Virtual_Page_Address;
+            Bits        : Protection_Bits)
+         is
+         begin
+            for Page in Base .. Bound - 1 loop
+               This.Protection (Page) := Bits;
+            end loop;
+         end Protect;
+      begin
+         Protect (16#100#, 16#1FF#, (True, False, True));
+         Protect (16#200#, 16#2FF#, (True, False, False));
+         Protect (16#300#, 16#3FF#, (True, True, False));
+         Protect (16#800#, 16#EFF#, (True, True, False));
+         Protect (16#400#, 16#7FF#, (True, True, False));
+      end;
       return This;
    end Create;
 
@@ -227,23 +244,7 @@ package body Aqua.OS is
      (This    : Instance;
       Page    : Virtual_Page_Address)
       return Protection_Bits
-   is
-   begin
-      for Element of This.Protection loop
-         if Page in Element.Base .. Element.Bound - 1 then
-            if False then
-               Aqua.Logging.Log
-                 (Aqua.Images.Hex_Image (Word_32 (Page) * 16#1000#)
-                  & ": "
-                  & (if Element.Protection.R then "r" else "-")
-                  & (if Element.Protection.W then "w" else "-")
-                  & (if Element.Protection.X then "x" else "-"));
-            end if;
-            return Element.Protection;
-         end if;
-      end loop;
-      return (others => False);
-   end Get_Protection_Bits;
+   is (This.Protection (Page));
 
    ------------------------
    -- Get_Symbol_Address --
@@ -379,80 +380,59 @@ package body Aqua.OS is
       Execute : Boolean := False)
       return Address_Type
    is
-      use Map_Entry_Lists;
       Virtual_Page : constant Virtual_Page_Address :=
                        To_Virtual_Page (Address);
-      Position : Cursor := This.Memory_Map.First;
    begin
       if Address >= 16#F000_0000# then
          return Address;
       end if;
 
-      declare
-         Bits : constant Protection_Bits :=
-                  This.Get_Protection_Bits (Virtual_Page);
-      begin
-         if Read and then not Bits.R then
-            raise Aqua.MM.Protection_Fault with
-              "read attempt: " & Aqua.Images.Hex_Image (Address);
-         end if;
-         if Write and then not Bits.W then
-            raise Aqua.MM.Protection_Fault with
-              "write attempt: " & Aqua.Images.Hex_Image (Address);
-         end if;
-         if Execute and then not Bits.X then
-            raise Aqua.MM.Protection_Fault with
-              "execution attempt: " & Aqua.Images.Hex_Image (Address);
-         end if;
-      end;
-
-      while Has_Element (Position)
-        and then Element (Position).Virtual_Page /= Virtual_Page
-      loop
-         Next (Position);
-      end loop;
-
-      if Has_Element (Position) then
-         if Position /= This.Memory_Map.First then
-            This.Memory_Map.Insert (This.Memory_Map.First, Element (Position));
-            This.Memory_Map.Delete (Position);
-            Position := This.Memory_Map.First;
-         end if;
-      elsif not This.Free_Pages.Is_Empty then
+      --  Only touch the protection table when a check is actually
+      --  requested; plain Map calls (e.g. loading) skip it entirely.
+      if Read or else Write or else Execute then
          declare
-            First : Page_Range_Record renames
-                      This.Free_Pages (This.Free_Pages.First);
+            Bits : constant Protection_Bits :=
+                     This.Get_Protection_Bits (Virtual_Page);
          begin
-            if False then
-               Aqua.Logging.Log
-                 ("map: "
-                  & Aqua.Images.Hex_Image
-                    (Word_32 (Virtual_Page) * Page_Size)
-                  & " -> "
-                  & Aqua.Images.Hex_Image
-                    (Word_32 (First.Base) * Page_Size));
+            if Read and then not Bits.R then
+               raise Aqua.MM.Protection_Fault with
+                 "read attempt: " & Aqua.Images.Hex_Image (Address);
             end if;
-
-            This.Memory_Map.Insert
-              (This.Memory_Map.First,
-               Map_Entry'(Virtual_Page, First.Base));
-            First.Base := First.Base + 1;
-         end;
-         declare
-            First : constant Page_Range_Record :=
-                      This.Free_Pages.First_Element;
-         begin
-            if First.Base = First.Bound then
-               This.Free_Pages.Delete_First;
+            if Write and then not Bits.W then
+               raise Aqua.MM.Protection_Fault with
+                 "write attempt: " & Aqua.Images.Hex_Image (Address);
+            end if;
+            if Execute and then not Bits.X then
+               raise Aqua.MM.Protection_Fault with
+                 "execution attempt: " & Aqua.Images.Hex_Image (Address);
             end if;
          end;
-         Position := This.Memory_Map.First;
-      else
-         raise Out_Of_Memory;
       end if;
 
-      return Address_Type (Element (Position).Physical_Page) * Page_Size
-        + Address mod Page_Size;
+      declare
+         Slot : Physical_Map_Entry renames This.Memory_Map (Virtual_Page);
+      begin
+         if not Slot.Mapped then
+            if This.Free_Pages.Is_Empty then
+               raise Out_Of_Memory;
+            end if;
+
+            declare
+               First : Page_Range_Record renames
+                         This.Free_Pages (This.Free_Pages.First);
+            begin
+               Slot.Physical_Page := First.Base;
+               Slot.Mapped        := True;
+               First.Base         := First.Base + 1;
+               if First.Base = First.Bound then
+                  This.Free_Pages.Delete_First;
+               end if;
+            end;
+         end if;
+
+         return Address_Type (Slot.Physical_Page) * Page_Size
+           + Address mod Page_Size;
+      end;
 
    end Map;
 

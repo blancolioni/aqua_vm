@@ -96,14 +96,16 @@ private
       return Virtual_Page_Address
    is (Virtual_Page_Address (Address / Page_Size));
 
-   type Map_Entry is
+   type Physical_Map_Entry is
       record
-         Virtual_Page  : Virtual_Page_Address;
-         Physical_Page : Physical_Page_Address;
+         Mapped        : Boolean := False;
+         Physical_Page : Physical_Page_Address := 0;
       end record;
 
-   package Map_Entry_Lists is
-     new Ada.Containers.Doubly_Linked_Lists (Map_Entry);
+   --  Direct-mapped virtual -> physical translation table, one entry per
+   --  virtual page. O(1) lookup; replaces the old linked-list scan.
+   type Virtual_Map_Array is
+     array (Virtual_Page_Address) of Physical_Map_Entry;
 
    type Memory_Page_Type is (Available, Device);
 
@@ -174,14 +176,10 @@ private
          R, W, X : Boolean := False;
       end record;
 
-   type Page_Protection_Record is
-      record
-         Base, Bound : Virtual_Page_Address;
-         Protection  : Protection_Bits;
-      end record;
-
-   package Page_Protection_Lists is
-     new Ada.Containers.Doubly_Linked_Lists (Page_Protection_Record);
+   --  Direct-mapped protection table, one entry per virtual page.
+   --  O(1) lookup; replaces the old linked-list range scan.
+   type Page_Protection_Array is
+     array (Virtual_Page_Address) of Protection_Bits;
 
 
    type Instance is
@@ -193,8 +191,8 @@ private
          Bus           : Aqua.Bus.Reference;
          Pages         : Page_Range_Lists.List;
          Free_Pages    : Page_Range_Lists.List;
-         Memory_Map    : Map_Entry_Lists.List;
-         Protection    : Page_Protection_Lists.List;
+         Memory_Map    : Virtual_Map_Array;
+         Protection    : Page_Protection_Array;
          Symbols       : Symbol_Reference_Maps.Map;
          Modules       : Module_Maps.Map;
          Refs          : Undefined_Reference_Maps.Map;
