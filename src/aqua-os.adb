@@ -409,32 +409,61 @@ package body Aqua.OS is
          end;
       end if;
 
-      declare
-         Slot : Physical_Map_Entry renames This.Memory_Map (Virtual_Page);
-      begin
-         if not Slot.Mapped then
-            if This.Free_Pages.Is_Empty then
-               raise Out_Of_Memory;
-            end if;
-
-            declare
-               First : Page_Range_Record renames
-                         This.Free_Pages (This.Free_Pages.First);
-            begin
-               Slot.Physical_Page := First.Base;
-               Slot.Mapped        := True;
-               First.Base         := First.Base + 1;
-               if First.Base = First.Bound then
-                  This.Free_Pages.Delete_First;
-               end if;
-            end;
-         end if;
-
-         return Address_Type (Slot.Physical_Page) * Page_Size
-           + Address mod Page_Size;
-      end;
+      return Address_Type (This.Ensure_Mapped (Virtual_Page)) * Page_Size
+        + Address mod Page_Size;
 
    end Map;
+
+   -------------------
+   -- Ensure_Mapped --
+   -------------------
+
+   function Ensure_Mapped
+     (This : in out Instance;
+      Page : Virtual_Page_Address)
+      return Physical_Page_Address
+   is
+      Slot : Physical_Map_Entry renames This.Memory_Map (Page);
+   begin
+      if not Slot.Mapped then
+         if This.Free_Pages.Is_Empty then
+            raise Out_Of_Memory;
+         end if;
+
+         declare
+            First : Page_Range_Record renames
+                      This.Free_Pages (This.Free_Pages.First);
+         begin
+            Slot.Physical_Page := First.Base;
+            Slot.Mapped        := True;
+            First.Base         := First.Base + 1;
+            if First.Base = First.Bound then
+               This.Free_Pages.Delete_First;
+            end if;
+         end;
+      end if;
+
+      return Slot.Physical_Page;
+   end Ensure_Mapped;
+
+   ---------------
+   -- Translate --
+   ---------------
+
+   overriding function Translate
+     (This         : in out Instance;
+      Virtual_Base : Address_Type)
+      return Aqua.MM.Page_Mapping
+   is
+      Page : constant Virtual_Page_Address := To_Virtual_Page (Virtual_Base);
+      Phys : constant Physical_Page_Address := This.Ensure_Mapped (Page);
+      Bits : constant Protection_Bits := This.Get_Protection_Bits (Page);
+   begin
+      return (Physical_Base => Address_Type (Phys) * Page_Size,
+              Readable      => Bits.R,
+              Writable      => Bits.W,
+              Executable    => Bits.X);
+   end Translate;
 
    --------------
    -- Relocate --

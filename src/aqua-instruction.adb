@@ -1,6 +1,6 @@
 package body Aqua.Instruction is
 
-   type Control_Chart is array (Word_8 range <>) of Control_Record;
+   type Control_Chart is array (Word_8 range <>) of aliased Control_Record;
 
    subtype Chart_Row is Control_Chart (0 .. 15);
 
@@ -176,98 +176,108 @@ package body Aqua.Instruction is
    function Puts return Control_Chart
    is [Misc (Put), (Misc (Put) with delta Immediate_Z => True)];
 
-   Chart : access Control_Chart := null;
+   -----------------
+   -- Build_Chart --
+   -----------------
+
+   function Build_Chart return Control_Chart is
+      Row_00 : constant Chart_Row :=
+                 [(Class => Trap, others => <>), others => (Bad)];
+
+      Row_10 : constant Chart_Row :=
+                 Control_Chart'(0 .. 7 => Bad)
+               & ALU (Op_Mul) & ALU (Op_Div);
+
+      Row_20 : constant Chart_Row :=
+                 ALU (Op_Add) & ALU (Op_Sub)
+             & Control_Chart'(0 .. 7 => Bad);
+
+      Row_30 : constant Chart_Row :=
+                 ALU (Op_Cmp) & ALU (Op_Neg)
+             & ALU (Op_Sl) & ALU (Op_Sr);
+
+      Row_40 : constant Chart_Row :=
+                 Branches (False) & Branches (True);
+
+      Row_50 : constant Chart_Row := [others => (Bad)];
+
+      Row_60 : constant Chart_Row := Conditionals (Zero_Or_Set => False);
+
+      Row_70 : constant Chart_Row := Conditionals (Zero_Or_Set => True);
+
+      Row_80 : constant Chart_Row := Loads;
+
+      Row_90 : constant Chart_Row :=
+                 [14 => (Class => Flow, others => <>),
+                  15 => (Class  => Flow, Immediate_Z => True,
+                         others => <>),
+                  others    => Bad];
+
+      Row_A0 : constant Chart_Row := Stores;
+
+      Row_B0 : constant Chart_Row :=
+                 [15 => (Class       => Flow, Push => True,
+                         Immediate_Z => True, others => <>),
+                  14 => (Class  => Flow, Push => True, others => <>),
+                  others => (Bad)];
+
+      Row_C0 : constant Chart_Row :=
+                 Logical_ALU (Op_Or)
+               & Control_Chart'(Bad, Bad)
+               & Logical_ALU (Op_Nor)
+               & Logical_ALU (Op_Xor)
+               & Logical_ALU (Op_And)
+               & Control_Chart'(Bad, Bad)
+               & Logical_ALU (Op_Nand)
+               & Control_Chart'(Bad, Bad);
+
+      Row_D0 : constant Chart_Row := [others => (Bad)];
+
+      Row_E0 : constant Chart_Row := YZ_Imm_Row;
+
+      Row_F0 : constant Chart_Row :=
+                 Jumps & Pushjs & Getas & Puts
+                 & Misc (Pop) & Misc (Resume)
+                 & Control_Chart'(10 .. 13 => Bad)
+                 & Misc (Get) & Bad;
+   begin
+      return Row_00
+        & Row_10
+        & Row_20
+        & Row_30
+        & Row_40
+        & Row_50
+        & Row_60
+        & Row_70
+        & Row_80
+        & Row_90
+        & Row_A0
+        & Row_B0
+        & Row_C0
+        & Row_D0
+        & Row_E0
+        & Row_F0;
+   end Build_Chart;
+
+   --  Decode table, built once at elaboration and stored in read-only data.
+   --  The hot path indexes it via Get_Control_Ref (no copy, no null check).
+   Chart : aliased constant Control_Chart := Build_Chart;
 
    -----------------
    -- Get_Control --
    -----------------
 
-   function Get_Control (Op : Word_8) return Control_Record is
-   begin
-      if Chart = null then
-         declare
-            Row_00 : constant Chart_Row :=
-                       [(Class => Trap, others => <>), others => (Bad)];
+   function Get_Control (Op : Word_8) return Control_Record
+   is (Chart (Op));
 
-            Row_10 : constant Chart_Row :=
-                       Control_Chart'(0 .. 7 => Bad)
-                     & ALU (Op_Mul) & ALU (Op_Div);
+   ---------------------
+   -- Get_Control_Ref --
+   ---------------------
 
-            Row_20 : constant Chart_Row :=
-                       ALU (Op_Add) & ALU (Op_Sub)
-                   & Control_Chart'(0 .. 7 => Bad);
-
-            Row_30 : constant Chart_Row :=
-                       ALU (Op_Cmp) & ALU (Op_Neg)
-                   & ALU (Op_Sl) & ALU (Op_Sr);
-
-            Row_40 : constant Chart_Row :=
-                       Branches (False) & Branches (True);
-
-            Row_50 : constant Chart_Row := [others => (Bad)];
-
-            Row_60 : constant Chart_Row := Conditionals (Zero_Or_Set => False);
-
-            Row_70 : constant Chart_Row := Conditionals (Zero_Or_Set => True);
-
-            Row_80 : constant Chart_Row := Loads;
-
-            Row_90 : constant Chart_Row :=
-                      [14 => (Class => Flow, others => <>),
-                       15 => (Class  => Flow, Immediate_Z => True,
-                              others => <>),
-                       others    => Bad];
-
-            Row_A0 : constant Chart_Row := Stores;
-
-           Row_B0 : constant Chart_Row :=
-                      [15 => (Class       => Flow, Push => True,
-                              Immediate_Z => True, others => <>),
-                       14 => (Class  => Flow, Push => True, others => <>),
-                       others => (Bad)];
-
-            Row_C0 : constant Chart_Row :=
-                       Logical_ALU (Op_Or)
-                     & Control_Chart'(Bad, Bad)
-                     & Logical_ALU (Op_Nor)
-                     & Logical_ALU (Op_Xor)
-                     & Logical_ALU (Op_And)
-                     & Control_Chart'(Bad, Bad)
-                     & Logical_ALU (Op_Nand)
-                     & Control_Chart'(Bad, Bad);
-
-            Row_D0 : constant Chart_Row := [others => (Bad)];
-
-            Row_E0 : constant Chart_Row := YZ_Imm_Row;
-
-            Row_F0 : constant Chart_Row :=
-                       Jumps & Pushjs & Getas & Puts
-                       & Misc (Pop) & Misc (Resume)
-                       & Control_Chart'(10 .. 13 => Bad)
-                       & Misc (Get) & Bad;
-
-         begin
-            Chart := new Control_Chart'
-              (Row_00
-               & Row_10
-               & Row_20
-               & Row_30
-               & Row_40
-               & Row_50
-               & Row_60
-               & Row_70
-               & Row_80
-               & Row_90
-               & Row_A0
-               & Row_B0
-               & Row_C0
-               & Row_D0
-               & Row_E0
-               & Row_F0);
-         end;
-      end if;
-      return Chart (Op);
-   end Get_Control;
+   function Get_Control_Ref
+     (Op : Word_8)
+      return not null access constant Control_Record
+   is (Chart (Op)'Access);
 
    ----------
    -- Show --

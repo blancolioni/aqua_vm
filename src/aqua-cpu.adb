@@ -79,6 +79,15 @@ package body Aqua.CPU is
       return Address_Type
    is (0);
 
+   overriding function Translate
+     (This         : in out Default_Memory_Map;
+      Virtual_Base : Address_Type)
+      return Aqua.MM.Page_Mapping
+   is (Physical_Base => Virtual_Base,
+       Readable      => True,
+       Writable      => True,
+       Executable    => True);
+
    Local_Default_Memory_Map : aliased Default_Memory_Map;
 
    function Default_Memory_Manager return access Aqua.MM.Memory_Manager'Class
@@ -133,8 +142,9 @@ package body Aqua.CPU is
       IR   : Word_32)
    is
       Rec     : constant Instruction_Record := Split (IR);
-      Control : constant Aqua.Instruction.Control_Record :=
-                  Aqua.Instruction.Get_Control (Rec.Op);
+      Control : constant not null access constant
+        Aqua.Instruction.Control_Record :=
+          Aqua.Instruction.Get_Control_Ref (Rec.Op);
    begin
       case Control.Class is
          when Undefined =>
@@ -717,6 +727,55 @@ package body Aqua.CPU is
       end if;
    end Get_R;
 
+   ---------------
+   -- Translate --
+   ---------------
+
+   --  Virtual -> physical translation with a one-entry TLB. On a same-page
+   --  hit this avoids the dispatching Memory.Map call entirely; on a miss it
+   --  dispatches once to refill. Protection is checked locally against the
+   --  cached (static) bits.
+
+   function Translate
+     (This    : in out Instance'Class;
+      Address : Address_Type;
+      Read    : Boolean;
+      Write   : Boolean;
+      Execute : Boolean)
+      return Address_Type
+   is
+   begin
+      if not This.Mapping or else Address >= 16#F000_0000# then
+         return Address;
+      end if;
+
+      declare
+         VBase  : constant Address_Type := Address and 16#FFFF_F000#;
+         Offset : constant Address_Type := Address and 16#0000_0FFF#;
+      begin
+         if not (This.TLB_Valid and then This.TLB_VBase = VBase) then
+            This.TLB_Map   := This.Memory.Translate (VBase);
+            This.TLB_VBase := VBase;
+            This.TLB_Valid := True;
+         end if;
+
+         if Read and then not This.TLB_Map.Readable then
+            raise Aqua.MM.Protection_Fault with
+              "read attempt: " & Aqua.Images.Hex_Image (Address);
+         end if;
+         if Write and then not This.TLB_Map.Writable then
+            raise Aqua.MM.Protection_Fault with
+              "write attempt: " & Aqua.Images.Hex_Image (Address);
+         end if;
+         if Execute and then not This.TLB_Map.Executable then
+            raise Aqua.MM.Protection_Fault with
+              "execution attempt: " & Aqua.Images.Hex_Image (Address);
+         end if;
+
+         return This.TLB_Map.Physical_Base + Offset;
+      end;
+   end Translate;
+
    ----------------
    -- Get_Word_8 --
    ----------------
@@ -727,9 +786,8 @@ package body Aqua.CPU is
       Value   : out Word_8)
    is
       Phys_Addr : constant Address_Type :=
-                    (if This.Mapping
-                     then This.Memory.Map (Address, True)
-                     else Address);
+                    This.Translate (Address, Read => True,
+                                    Write => False, Execute => False);
    begin
       This.Bus.Get_Word_8 (Phys_Addr, Value);
    end Get_Word_8;
@@ -744,9 +802,8 @@ package body Aqua.CPU is
       Value   : out Word_16)
    is
       Phys_Addr : constant Address_Type :=
-                    (if This.Mapping
-                     then This.Memory.Map (Address)
-                     else Address);
+                    This.Translate (Address, Read => False,
+                                    Write => False, Execute => False);
    begin
       This.Bus.Get_Word_16 (Phys_Addr, Value);
    end Get_Word_16;
@@ -761,9 +818,8 @@ package body Aqua.CPU is
       Value   : out Word_32)
    is
       Phys_Addr : constant Address_Type :=
-                    (if This.Mapping
-                     then This.Memory.Map (Address, True)
-                     else Address);
+                    This.Translate (Address, Read => True,
+                                    Write => False, Execute => False);
    begin
       This.Bus.Get_Word_32 (Phys_Addr, Value);
    end Get_Word_32;
@@ -886,6 +942,7 @@ package body Aqua.CPU is
    procedure Reset (This : in out Instance'Class) is
    begin
       This.State := (others => <>);
+      This.TLB_Valid := False;
    end Reset;
 
    -----------
@@ -995,9 +1052,8 @@ package body Aqua.CPU is
       Value   : Word_8)
    is
       Phys_Addr : constant Address_Type :=
-                    (if This.Mapping
-                     then This.Memory.Map (Address, Write => True)
-                     else Address);
+                    This.Translate (Address, Read => False,
+                                    Write => True, Execute => False);
    begin
       This.Bus.Set_Word_8 (Phys_Addr, Value);
    end Set_Word_8;
@@ -1012,9 +1068,8 @@ package body Aqua.CPU is
       Value   : Word_16)
    is
       Phys_Addr : constant Address_Type :=
-                    (if This.Mapping
-                     then This.Memory.Map (Address, Write => True)
-                     else Address);
+                    This.Translate (Address, Read => False,
+                                    Write => True, Execute => False);
    begin
       This.Bus.Set_Word_16 (Phys_Addr, Value);
    end Set_Word_16;
@@ -1029,9 +1084,8 @@ package body Aqua.CPU is
       Value   : Word_32)
    is
       Phys_Addr : constant Address_Type :=
-                    (if This.Mapping
-                     then This.Memory.Map (Address, Write => True)
-                     else Address);
+                    This.Translate (Address, Read => False,
+                                    Write => True, Execute => False);
    begin
       This.Bus.Set_Word_32 (Phys_Addr, Value);
    end Set_Word_32;
@@ -1136,6 +1190,7 @@ package body Aqua.CPU is
       This.State.G_L := 0;
       This.State.G_O := 0;
       This.State.G_S := 0;
+      This.TLB_Valid := False;
 
 
       declare
@@ -1153,9 +1208,8 @@ package body Aqua.CPU is
             PC         : Address_Type;
             Virtual_PC : constant Address_Type := This.State.PC;
          begin
-            PC := (if This.Mapping
-                   then This.Memory.Map (This.State.PC, True, False, True)
-                   else This.State.PC);
+            PC := This.Translate (This.State.PC, Read => True,
+                                  Write => False, Execute => True);
             This.Bus.Get_Word_32 (PC, IR);
 
             if Enable_Trace then
