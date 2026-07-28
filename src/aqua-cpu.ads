@@ -111,6 +111,11 @@ private
          State      : CPU_State;
          Trace      : Aqua.Tracing.Element;
          Debugger   : Debugger_Reference;
+         --  One-entry TLB: last translated page. Protection is static after
+         --  load, so a cached mapping never goes stale; invalidated on Start.
+         TLB_Valid  : Boolean := False;
+         TLB_VBase  : Address_Type := 0;
+         TLB_Map    : Aqua.MM.Page_Mapping;
       end record;
 
    overriding procedure Get_Word_8

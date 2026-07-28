@@ -208,6 +208,17 @@ private
       Execute : Boolean := False)
       return Address_Type;
 
+   overriding function Translate
+     (This         : in out Instance;
+      Virtual_Base : Address_Type)
+      return Aqua.MM.Page_Mapping;
+
+   function Ensure_Mapped
+     (This : in out Instance;
+      Page : Virtual_Page_Address)
+      return Physical_Page_Address;
+   --  Return the physical page backing Page, allocating one on first touch.
+
    overriding function Request_Heap
      (This : in out Instance;
       Size : Word_32)

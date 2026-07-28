@@ -3,6 +3,54 @@ with Aqua.Logging;
 
 package body Aqua.Bus is
 
+   function Find_Device
+     (This    : in out Instance;
+      Address : Address_Type)
+      return Aqua.Devices.Reference;
+   --  Return the device containing Address, using the one-entry cache and
+   --  falling back to an ordered-map Floor search. Raises Bus_Error if no
+   --  device covers Address.
+
+   -----------------
+   -- Find_Device --
+   -----------------
+
+   function Find_Device
+     (This    : in out Instance;
+      Address : Address_Type)
+      return Aqua.Devices.Reference
+   is
+   begin
+      if This.Cache_Valid
+        and then Address in This.Cache_Base .. This.Cache_Bound - 1
+      then
+         return This.Cache_Dev;
+      end if;
+
+      declare
+         Position : constant Device_Maps.Cursor :=
+                      This.Device_Map.Floor (Address);
+      begin
+         if not Device_Maps.Has_Element (Position) then
+            raise Bus_Error with Aqua.Images.Hex_Image (Address);
+         end if;
+
+         declare
+            Device : constant Aqua.Devices.Reference :=
+                       Device_Maps.Element (Position);
+         begin
+            if Address not in Device.Base .. Device.Bound - 1 then
+               raise Bus_Error with Aqua.Images.Hex_Image (Address);
+            end if;
+            This.Cache_Valid := True;
+            This.Cache_Base  := Device.Base;
+            This.Cache_Bound := Device.Bound;
+            This.Cache_Dev   := Device;
+            return Device;
+         end;
+      end;
+   end Find_Device;
+
    ----------------
    -- Create_Bus --
    ----------------
@@ -23,24 +71,10 @@ package body Aqua.Bus is
       Address : Address_Type;
       Value   : out Word_8)
    is
-      Position : constant Device_Maps.Cursor :=
-                   This.Device_Map.Floor (Address);
+      Device : constant Aqua.Devices.Reference :=
+                 Find_Device (This, Address);
    begin
-      if not Device_Maps.Has_Element (Position) then
-         raise Bus_Error with Aqua.Images.Hex_Image (Address);
-      else
-         declare
-            Device : constant Aqua.Devices.Reference :=
-                       Device_Maps.Element (Position);
-         begin
-            if Address not in Device.Base .. Device.Bound - 1 then
-               raise Bus_Error with
-               Device.Name & ": "
-                 & Aqua.Images.Hex_Image (Address);
-            end if;
-            Device.Get_Word_8 (Address - Device.Base, Value);
-         end;
-      end if;
+      Device.Get_Word_8 (Address - Device.Base, Value);
    end Get_Word_8;
 
    -----------------
@@ -53,22 +87,10 @@ package body Aqua.Bus is
       Value   : out Word_32)
    is
       Real_Address : constant Address_Type := Address - Address mod 4;
-      Position     : constant Device_Maps.Cursor :=
-                       This.Device_Map.Floor (Real_Address);
+      Device       : constant Aqua.Devices.Reference :=
+                       Find_Device (This, Real_Address);
    begin
-      if not Device_Maps.Has_Element (Position) then
-         raise Bus_Error with Aqua.Images.Hex_Image (Real_Address);
-      else
-         declare
-            Device : constant Aqua.Devices.Reference :=
-                       Device_Maps.Element (Position);
-         begin
-            if Real_Address not in Device.Base .. Device.Bound - 1 then
-               raise Bus_Error with Aqua.Images.Hex_Image (Real_Address);
-            end if;
-            Device.Get_Word_32 (Real_Address - Device.Base, Value);
-         end;
-      end if;
+      Device.Get_Word_32 (Real_Address - Device.Base, Value);
    end Get_Word_32;
 
    -------------
@@ -81,6 +103,7 @@ package body Aqua.Bus is
    is
    begin
       This.Device_Map.Insert (Device.Base, Aqua.Devices.Reference (Device));
+      This.Cache_Valid := False;
    end Install;
 
    ------------------
@@ -111,28 +134,16 @@ package body Aqua.Bus is
    overriding procedure Set_Word_8
      (This : in out Instance; Address : Address_Type; Value : Word_8)
    is
-      Position : constant Device_Maps.Cursor :=
-                   This.Device_Map.Floor (Address);
+      Device : constant Aqua.Devices.Reference :=
+                 Find_Device (This, Address);
    begin
-      if not Device_Maps.Has_Element (Position) then
-         raise Bus_Error with Aqua.Images.Hex_Image (Address);
-      else
-         declare
-            Device : constant Aqua.Devices.Reference :=
-                       Device_Maps.Element (Position);
-         begin
-            if Address not in Device.Base .. Device.Bound - 1 then
-               raise Bus_Error with Aqua.Images.Hex_Image (Address);
-            end if;
-            if Address = 16#0184# then
-               Aqua.Logging.Log
-                 (Aqua.Images.Hex_Image (Address)
-                  & " := "
-                  & Aqua.Images.Hex_Image (Value));
-            end if;
-            Device.Set_Word_8 (Address - Device.Base, Value);
-         end;
+      if Address = 16#0184# then
+         Aqua.Logging.Log
+           (Aqua.Images.Hex_Image (Address)
+            & " := "
+            & Aqua.Images.Hex_Image (Value));
       end if;
+      Device.Set_Word_8 (Address - Device.Base, Value);
    end Set_Word_8;
 
    -----------------
@@ -145,22 +156,10 @@ package body Aqua.Bus is
       Value   : Word_16)
    is
       Real_Address : constant Address_Type := Address - Address mod 2;
-      Position : constant Device_Maps.Cursor :=
-                       This.Device_Map.Floor (Real_Address);
+      Device       : constant Aqua.Devices.Reference :=
+                       Find_Device (This, Real_Address);
    begin
-      if not Device_Maps.Has_Element (Position) then
-         raise Bus_Error with Aqua.Images.Hex_Image (Real_Address);
-      else
-         declare
-            Device : constant Aqua.Devices.Reference :=
-                       Device_Maps.Element (Position);
-         begin
-            if Real_Address not in Device.Base .. Device.Bound - 1 then
-               raise Bus_Error with Aqua.Images.Hex_Image (Real_Address);
-            end if;
-            Device.Set_Word_16 (Real_Address - Device.Base, Value);
-         end;
-      end if;
+      Device.Set_Word_16 (Real_Address - Device.Base, Value);
    end Set_Word_16;
 
    -----------------
@@ -173,29 +172,17 @@ package body Aqua.Bus is
       Value   : Word_32)
    is
       Real_Address : constant Address_Type := Address - Address mod 4;
-      Position     : constant Device_Maps.Cursor :=
-                       This.Device_Map.Floor (Real_Address);
+      Device       : constant Aqua.Devices.Reference :=
+                       Find_Device (This, Real_Address);
    begin
-      if not Device_Maps.Has_Element (Position) then
-         raise Bus_Error with Aqua.Images.Hex_Image (Real_Address);
-      else
-         declare
-            Device : constant Aqua.Devices.Reference :=
-                       Device_Maps.Element (Position);
-         begin
-            if Real_Address not in Device.Base .. Device.Bound - 1 then
-               raise Bus_Error with Aqua.Images.Hex_Image (Real_Address);
-            end if;
-            if Real_Address = 16#0184# then
-               Aqua.Logging.Log
-                 (Aqua.Images.Hex_Image (Real_Address)
-                  & " := "
-                  & Aqua.Images.Hex_Image (Value));
-            end if;
-
-            Device.Set_Word_32 (Real_Address - Device.Base, Value);
-         end;
+      if Real_Address = 16#0184# then
+         Aqua.Logging.Log
+           (Aqua.Images.Hex_Image (Real_Address)
+            & " := "
+            & Aqua.Images.Hex_Image (Value));
       end if;
+
+      Device.Set_Word_32 (Real_Address - Device.Base, Value);
    end Set_Word_32;
 
    ----------

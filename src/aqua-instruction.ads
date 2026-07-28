@@ -52,6 +52,12 @@ package Aqua.Instruction is
 
    function Get_Control (Op : Word_8) return Control_Record;
 
+   function Get_Control_Ref
+     (Op : Word_8)
+      return not null access constant Control_Record;
+   --  Like Get_Control but returns a pointer into the shared decode table,
+   --  avoiding a per-call record copy. For the interpreter hot path.
+
    function Show (Control : Control_Record) return String;
 
 end Aqua.Instruction;

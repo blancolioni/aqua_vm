@@ -34,6 +34,13 @@ private
    type Instance is new Parent with
       record
          Device_Map : Device_Maps.Map;
+         --  One-entry lookup cache: consecutive accesses almost always hit
+         --  the same device (RAM), so we skip the ordered-map Floor search.
+         --  Invalidated on Install.
+         Cache_Valid : Boolean := False;
+         Cache_Base  : Address_Type := 0;
+         Cache_Bound : Address_Type := 0;
+         Cache_Dev   : Aqua.Devices.Reference;
       end record;
 
    overriding procedure Get_Word_8
