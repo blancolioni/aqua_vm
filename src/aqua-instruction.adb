@@ -173,6 +173,12 @@ package body Aqua.Instruction is
    is (Control_Record'
          (Class => Misc, Misc_Op => Op, others => <>));
 
+   function Float_Op (Op  : FPU_Operation;
+                      Imm : Boolean := False)
+                      return Control_Record
+   is (Class => FPU, FPU_Op => Op, Immediate_Z => Imm,
+       Floating_Point => True, others => <>);
+
    function Puts return Control_Chart
    is [Misc (Put), (Misc (Put) with delta Immediate_Z => True)];
 
@@ -182,10 +188,25 @@ package body Aqua.Instruction is
 
    function Build_Chart return Control_Chart is
       Row_00 : constant Chart_Row :=
-                 [(Class => Trap, others => <>), others => (Bad)];
+                 [0  => (Class => Trap, others => <>),
+                  1  => Float_Op (Op_FCmp),
+                  3  => Float_Op (Op_FEql),
+                  4  => Float_Op (Op_FAdd),
+                  6  => Float_Op (Op_FSub),
+                  8  => Float_Op (Op_FLot),
+                  9  => Float_Op (Op_FLot,  Imm => True),
+                  10 => Float_Op (Op_FLotU),
+                  11 => Float_Op (Op_FLotU, Imm => True),
+                  others => Bad];
 
       Row_10 : constant Chart_Row :=
-                 Control_Chart'(0 .. 7 => Bad)
+                 Control_Chart'
+                   (0 => Float_Op (Op_FMul),
+                    1 .. 3 => Bad,
+                    4 => Float_Op (Op_FDiv),
+                    5 => Float_Op (Op_FSqrt),
+                    6 => Float_Op (Op_FRem),
+                    7 => Float_Op (Op_FInt))
                & ALU (Op_Mul) & ALU (Op_Div);
 
       Row_20 : constant Chart_Row :=
@@ -350,6 +371,13 @@ package body Aqua.Instruction is
             else
                return "*undefined-misc*";
             end if;
+         when FPU =>
+            declare
+               Img : constant String := Control.FPU_Op'Image;  --  "OP_FADD"
+            begin
+               return Img (4 .. Img'Last)                      --  "FADD"
+                 & (if Control.Immediate_Z then "I" else "");
+            end;
       end case;
    end Show;
 

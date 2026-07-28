@@ -2,7 +2,7 @@ package Aqua.Instruction is
 
    type Control_Class is
      (Undefined, Trap, ALU, Load_Store, Flow, Conditional_Set,
-      YZ_Immediate, Misc);
+      YZ_Immediate, Misc, FPU);
 
    type Op_Size is (Size_8, Size_16, Size_32);
 
@@ -11,6 +11,15 @@ package Aqua.Instruction is
       Op_Neg, Op_And, Op_Or, Op_Xor,
       Op_Nand, Op_Nor,
       Op_Cmp, Op_Sl, Op_Sr);
+
+   --  Double-precision (IEEE binary64) floating point.  Each operand that is
+   --  a float lives in an even/odd register pair; the even (lower-numbered)
+   --  register holds the high 32 bits, matching the big-endian memory image.
+   --  FLotI/FLotUI are the immediate forms of FLot/FLotU (Immediate_Z set).
+   type FPU_Operation is
+     (Op_FAdd, Op_FSub, Op_FMul, Op_FDiv, Op_FRem,
+      Op_FSqrt, Op_FInt, Op_FCmp, Op_FEql,
+      Op_FLot, Op_FLotU);
 
    type Condition_Type is
      (Cond_Negative, Cond_Zero, Cond_Positive, Cond_Odd);
@@ -44,6 +53,7 @@ package Aqua.Instruction is
          Size            : Op_Size := Size_32;
          Class           : Control_Class := Undefined;
          ALU_Op          : ALU_Operation := Op_Add;
+         FPU_Op          : FPU_Operation := Op_FAdd;
          YZ_Op           : YZ_Immediate_Operation := Op_Set;
          YZ_High         : Boolean := False;
          Condition       : Condition_Type := Cond_Zero;

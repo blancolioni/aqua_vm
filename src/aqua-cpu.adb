@@ -1,5 +1,9 @@
 with Ada.Exceptions;
+with Ada.Numerics.Generic_Elementary_Functions;
 with Ada.Text_IO;
+with Ada.Unchecked_Conversion;
+
+with Interfaces;
 
 with Aqua.Bus;
 with Aqua.Images;
@@ -53,6 +57,31 @@ package body Aqua.CPU is
       Size     : Op_Size;
       Unsigned : Boolean;
       Source   : Word_32);
+
+   --  Double-precision floating point.  Float operands occupy an even/odd
+   --  register pair; the even (lower-numbered) register holds the high 32
+   --  bits, matching the big-endian memory image (see Aqua.Devices.RAM).
+   subtype Real is Interfaces.IEEE_Float_64;
+
+   package Real_Functions is
+     new Ada.Numerics.Generic_Elementary_Functions (Real);
+
+   function To_Real is new Ada.Unchecked_Conversion (Word_64, Real);
+   function To_Bits is new Ada.Unchecked_Conversion (Real, Word_64);
+
+   function Get_FR (This : Instance'Class;
+                    R    : Register_Index)
+                    return Real;
+
+   procedure Set_FR (This : in out Instance'Class;
+                     R    : Register_Index;
+                     V    : Real);
+
+   procedure Execute_FPU
+     (This      : in out Instance'Class;
+      X, Y, Z   : Word_8;
+      Op        : Instruction.FPU_Operation;
+      Immediate : Boolean);
 
    function To_Window_Index
      (This : Instance'Class;
@@ -437,11 +466,123 @@ package body Aqua.CPU is
                                  This.Get_G (G_Trap_Z));
                   end;
             end case;
+         when FPU =>
+            This.Execute_FPU
+              (Rec.X, Rec.Y, Rec.Z, Control.FPU_Op, Control.Immediate_Z);
       end case;
 
       This.Tick;
 
    end Execute;
+
+   -----------------
+   -- Execute_FPU --
+   -----------------
+
+   procedure Execute_FPU
+     (This      : in out Instance'Class;
+      X, Y, Z   : Word_8;
+      Op        : Instruction.FPU_Operation;
+      Immediate : Boolean)
+   is
+      use type Interfaces.IEEE_Float_64;
+
+      --  Signed 32-bit interpretation of a register word, as a Real.  Lossless
+      --  for all 32-bit ints (52-bit mantissa) -- the reason for double.
+      function Signed (W : Word_32) return Real
+      is (if W < 16#8000_0000#
+          then Real (W)
+          else -Real (not W + 1));            --  two's complement magnitude
+
+      YF : Real;
+      ZF : Real;
+   begin
+      case Op is
+         when Op_FAdd | Op_FSub | Op_FMul | Op_FDiv | Op_FRem =>
+            YF := This.Get_FR (Register_Index (Y));
+            ZF := This.Get_FR (Register_Index (Z));
+            This.Set_FR
+              (Register_Index (X),
+               (case Op is
+                   when Op_FAdd => YF + ZF,
+                   when Op_FSub => YF - ZF,
+                   when Op_FMul => YF * ZF,
+                   when Op_FDiv => YF / ZF,
+                   when Op_FRem => Real'Remainder (YF, ZF),
+                   when others  => 0.0));
+
+         when Op_FSqrt =>
+            This.Set_FR
+              (Register_Index (X),
+               Real_Functions.Sqrt (This.Get_FR (Register_Index (Z))));
+
+         when Op_FInt =>          --  round to an integral value, ties to even
+            This.Set_FR
+              (Register_Index (X),
+               Real'Rounding (This.Get_FR (Register_Index (Z))));
+
+         when Op_FCmp =>          --  s(%X) = -1 / 0 / 1
+            YF := This.Get_FR (Register_Index (Y));
+            ZF := This.Get_FR (Register_Index (Z));
+            This.Set_R
+              (Register_Index (X),
+               (if YF < ZF then 16#FFFF_FFFF#
+                elsif YF > ZF then 1
+                else 0));        --  NaN compares unordered -> 0
+
+         when Op_FEql =>          --  s(%X) = 1 if equal, else 0
+            This.Set_R
+              (Register_Index (X),
+               (if This.Get_FR (Register_Index (Y))
+                  = This.Get_FR (Register_Index (Z))
+                then 1 else 0));
+
+         when Op_FLot | Op_FLotU =>
+            declare
+               S : constant Word_32 :=
+                     (if Immediate
+                      then Word_32 (Z)
+                      else This.Get_R (Register_Index (Z)));
+            begin
+               This.Set_FR
+                 (Register_Index (X),
+                  (if Op = Op_FLot then Signed (S) else Real (S)));
+            end;
+      end case;
+
+      This.Trace.Update (X and 16#FE#, This.Get_R (Register_Index (X)
+                         and 16#FE#));
+   end Execute_FPU;
+
+   ------------
+   -- Get_FR --
+   ------------
+
+   function Get_FR (This : Instance'Class;
+                    R    : Register_Index)
+                    return Real
+   is
+      Even : constant Register_Index := R and 16#FE#;
+      Hi   : constant Word_64 := Word_64 (This.Get_R (Even));       --  MSW
+      Lo   : constant Word_64 := Word_64 (This.Get_R (Even + 1));   --  LSW
+   begin
+      return To_Real (Hi * 2 ** 32 + Lo);
+   end Get_FR;
+
+   ------------
+   -- Set_FR --
+   ------------
+
+   procedure Set_FR (This : in out Instance'Class;
+                     R    : Register_Index;
+                     V    : Real)
+   is
+      Even : constant Register_Index := R and 16#FE#;
+      Bits : constant Word_64 := To_Bits (V);
+   begin
+      This.Set_R (Even,     Word_32 (Bits / 2 ** 32));
+      This.Set_R (Even + 1, Word_32 (Bits mod 2 ** 32));
+   end Set_FR;
 
    -----------------
    -- Execute_ALU --
