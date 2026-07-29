@@ -58,9 +58,16 @@ package body Aqua.CPU is
       Unsigned : Boolean;
       Source   : Word_32);
 
-   --  Double-precision floating point.  Float operands occupy an even/odd
-   --  register pair; the even (lower-numbered) register holds the high 32
+   --  Double-precision floating point.  A float operand occupies the register
+   --  pair (R, R + 1) for any R; the lower-numbered register holds the high 32
    --  bits, matching the big-endian memory image (see Aqua.Devices.RAM).
+   --
+   --  There is no even-alignment rule.  The FPU operand fields are full 8-bit
+   --  register numbers, and Get_R/Set_R resolve marginal/local/global per
+   --  register, so each half of a pair is reached independently -- parity buys
+   --  no cycles and no correctness.  %255 has no successor and so is not a
+   --  legal pair register; the assembler rejects it, and Get_FR/Set_FR raise
+   --  Bad_Instruction rather than wrapping the low word round to %0.
    subtype Real is Interfaces.IEEE_Float_64;
 
    package Real_Functions is
@@ -585,8 +592,9 @@ package body Aqua.CPU is
             end;
       end case;
 
-      This.Trace.Update (X and 16#FE#, This.Get_R (Register_Index (X)
-                         and 16#FE#));
+      --  %X is the result register: the high word of a pair for the
+      --  arithmetic ops and FLOT, an integer for FIX, FCMP and FEQL.
+      This.Trace.Update (X, This.Get_R (Register_Index (X)));
    end Execute_FPU;
 
    ------------
@@ -598,10 +606,18 @@ package body Aqua.CPU is
                     return Real
    is
       pragma Suppress (Validity_Check);   --  NaN bit patterns are legal
-      Even : constant Register_Index := R and 16#FE#;
-      Hi   : constant Word_64 := Word_64 (This.Get_R (Even));       --  MSW
-      Lo   : constant Word_64 := Word_64 (This.Get_R (Even + 1));   --  LSW
+      Hi   : Word_64;
+      Lo   : Word_64;
    begin
+      if R = Register_Index'Last then
+         raise Bad_Instruction with
+           "%255 is not a legal floating point register: a pair occupies"
+           & " R and R + 1";
+      end if;
+
+      Hi := Word_64 (This.Get_R (R));           --  MSW
+      Lo := Word_64 (This.Get_R (R + 1));       --  LSW
+
       return To_Real (Hi * 2 ** 32 + Lo);
    end Get_FR;
 
@@ -614,11 +630,16 @@ package body Aqua.CPU is
                      V    : Real)
    is
       pragma Suppress (Validity_Check);   --  NaN results are legal
-      Even : constant Register_Index := R and 16#FE#;
       Bits : constant Word_64 := To_Bits (V);
    begin
-      This.Set_R (Even,     Word_32 (Bits / 2 ** 32));
-      This.Set_R (Even + 1, Word_32 (Bits mod 2 ** 32));
+      if R = Register_Index'Last then
+         raise Bad_Instruction with
+           "%255 is not a legal floating point register: a pair occupies"
+           & " R and R + 1";
+      end if;
+
+      This.Set_R (R,     Word_32 (Bits / 2 ** 32));
+      This.Set_R (R + 1, Word_32 (Bits mod 2 ** 32));
    end Set_FR;
 
    -----------------

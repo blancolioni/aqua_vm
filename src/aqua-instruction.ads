@@ -13,8 +13,9 @@ package Aqua.Instruction is
       Op_Cmp, Op_Sl, Op_Sr);
 
    --  Double-precision (IEEE binary64) floating point.  Each operand that is
-   --  a float lives in an even/odd register pair; the even (lower-numbered)
-   --  register holds the high 32 bits, matching the big-endian memory image.
+   --  a float lives in the register pair (R, R + 1) for any R -- there is no
+   --  even-alignment rule, see Aqua.CPU -- and the lower-numbered register
+   --  holds the high 32 bits, matching the big-endian memory image.
    --  FLotI/FLotUI are the immediate forms of FLot/FLotU (Immediate_Z set).
    --  FIx/FIxU convert a double (pair at Z) to a 32-bit integer word at X,
    --  rounding to nearest and saturating on overflow; NaN converts to 0.

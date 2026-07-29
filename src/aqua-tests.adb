@@ -1,5 +1,8 @@
 with Ada.Sequential_IO;
 with Ada.Text_IO;
+with Ada.Unchecked_Conversion;
+
+with Interfaces;
 
 with Aqua.CPU.Test;
 with Aqua.Images;
@@ -382,6 +385,95 @@ package body Aqua.Tests is
             end;
          end loop;
       end loop;
+
+      --  Floating point register pairs.  A pair is (R, R + 1) for any R;
+      --  there is no even-alignment rule, so an odd base must round-trip
+      --  intact and %255 -- which has no successor -- must be rejected.
+      declare
+         use type Interfaces.IEEE_Float_64;
+
+         subtype Real is Interfaces.IEEE_Float_64;
+
+         function To_Bits is
+           new Ada.Unchecked_Conversion (Real, Word_64);
+         function To_Real is
+           new Ada.Unchecked_Conversion (Word_64, Real);
+
+         Op_FAdd : constant Word_8 := 16#04#;
+         Op_FCmp : constant Word_8 := 16#01#;
+
+         A : constant Real := 1.1;
+         B : constant Real := 2.2;
+
+         procedure Set_Pair (R : Word_8; Value : Real);
+         function Get_Pair (R : Word_8) return Real;
+         function Encode (Op, X, Y, Z : Word_8) return Word_32;
+
+         function Encode (Op, X, Y, Z : Word_8) return Word_32
+         is (Word_32 (Op) * 2 ** 24 + Word_32 (X) * 2 ** 16
+             + Word_32 (Y) * 2 ** 8 + Word_32 (Z));
+
+         function Get_Pair (R : Word_8) return Real is
+            Hi : constant Word_64 :=
+                   Word_64 (Aqua.CPU.Test.Get_Register (CPU, R));
+            Lo : constant Word_64 :=
+                   Word_64 (Aqua.CPU.Test.Get_Register (CPU, R + 1));
+         begin
+            return To_Real (Hi * 2 ** 32 + Lo);
+         end Get_Pair;
+
+         procedure Set_Pair (R : Word_8; Value : Real) is
+            Bits : constant Word_64 := To_Bits (Value);
+         begin
+            Aqua.CPU.Test.Set_Register
+              (CPU, R, Word_32 (Bits / 2 ** 32));
+            Aqua.CPU.Test.Set_Register
+              (CPU, R + 1, Word_32 (Bits mod 2 ** 32));
+         end Set_Pair;
+
+      begin
+         --  Odd bases, zero low words.
+         Set_Pair (1, 1.5);
+         Set_Pair (3, 2.25);
+         Aqua.CPU.Test.Execute (CPU, Encode (Op_FAdd, 5, 1, 3));
+         pragma Assert (To_Bits (Get_Pair (5)) = To_Bits (Real'(3.75)));
+
+         --  Odd bases with non-zero low words: both halves must move.
+         Set_Pair (7, A);
+         Set_Pair (9, B);
+         Aqua.CPU.Test.Execute (CPU, Encode (Op_FAdd, 11, 7, 9));
+         pragma Assert (To_Bits (Get_Pair (11)) = To_Bits (A + B));
+
+         --  Mixed parity: even source, odd source, even destination.
+         Set_Pair (20, A);
+         Set_Pair (23, B);
+         Aqua.CPU.Test.Execute (CPU, Encode (Op_FAdd, 26, 20, 23));
+         pragma Assert (To_Bits (Get_Pair (26)) = To_Bits (A + B));
+
+         --  %255 as a pair operand is rejected, not wrapped round to %0.
+         declare
+            Rejected : Boolean := False;
+         begin
+            begin
+               Aqua.CPU.Test.Execute (CPU, Encode (Op_FAdd, 255, 1, 3));
+            exception
+               when Aqua.CPU.Bad_Instruction =>
+                  Rejected := True;
+            end;
+            pragma Assert (Rejected);
+         end;
+
+         --  %255 is still a legal integer destination for a compare.
+         Set_Pair (1, 1.5);
+         Set_Pair (3, 2.25);
+         Aqua.CPU.Test.Execute (CPU, Encode (Op_FCmp, 255, 1, 3));
+         pragma Assert
+           (Aqua.CPU.Test.Get_Register (CPU, 255) = 16#FFFF_FFFF#);
+
+         --  %255 holds the halt message address for trap 0, 0, 0, so clear
+         --  it again before the self-test program below runs.
+         Aqua.CPU.Test.Set_Register (CPU, 255, 0);
+      end;
 
       declare
          subtype Hex_Code is String (1 .. 8);
