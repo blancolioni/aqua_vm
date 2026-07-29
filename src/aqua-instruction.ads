@@ -16,9 +16,11 @@ package Aqua.Instruction is
    --  a float lives in an even/odd register pair; the even (lower-numbered)
    --  register holds the high 32 bits, matching the big-endian memory image.
    --  FLotI/FLotUI are the immediate forms of FLot/FLotU (Immediate_Z set).
+   --  FIx/FIxU convert a double (pair at Z) to a 32-bit integer word at X,
+   --  rounding to nearest and saturating on overflow; NaN converts to 0.
    type FPU_Operation is
      (Op_FAdd, Op_FSub, Op_FMul, Op_FDiv, Op_FRem,
-      Op_FSqrt, Op_FInt, Op_FCmp, Op_FEql,
+      Op_FSqrt, Op_FInt, Op_FIx, Op_FIxU, Op_FCmp, Op_FEql,
       Op_FLot, Op_FLotU);
 
    type Condition_Type is

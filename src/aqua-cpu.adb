@@ -487,6 +487,11 @@ package body Aqua.CPU is
    is
       use type Interfaces.IEEE_Float_64;
 
+      --  NaN is a valid operand here (FCMP maps unordered to 0; FIX maps
+      --  NaN to 0) but GNAT validity checking (-gnatVa) treats NaN as
+      --  invalid data, so it must be suppressed for IEEE semantics.
+      pragma Suppress (Validity_Check);
+
       --  Signed 32-bit interpretation of a register word, as a Real.  Lossless
       --  for all 32-bit ints (52-bit mantissa) -- the reason for double.
       function Signed (W : Word_32) return Real
@@ -520,6 +525,36 @@ package body Aqua.CPU is
             This.Set_FR
               (Register_Index (X),
                Real'Rounding (This.Get_FR (Register_Index (Z))));
+
+         when Op_FIx | Op_FIxU => --  double -> 32-bit integer word
+            declare
+               R : constant Real :=
+                     Real'Rounding (This.Get_FR (Register_Index (Z)));
+               W : Word_32;
+            begin
+               if R /= R then                        --  NaN, as FCMP
+                  W := 0;
+               elsif Op = Op_FIx then                --  saturate to signed
+                  if R <= -2.0 ** 31 then
+                     W := 16#8000_0000#;
+                  elsif R >= 2.0 ** 31 - 1.0 then
+                     W := 16#7FFF_FFFF#;
+                  elsif R < 0.0 then
+                     W := not Word_32 (-R) + 1;      --  two's complement
+                  else
+                     W := Word_32 (R);
+                  end if;
+               else                                  --  saturate to unsigned
+                  if R <= 0.0 then
+                     W := 0;
+                  elsif R >= 2.0 ** 32 - 1.0 then
+                     W := 16#FFFF_FFFF#;
+                  else
+                     W := Word_32 (R);
+                  end if;
+               end if;
+               This.Set_R (Register_Index (X), W);
+            end;
 
          when Op_FCmp =>          --  s(%X) = -1 / 0 / 1
             YF := This.Get_FR (Register_Index (Y));
@@ -562,6 +597,7 @@ package body Aqua.CPU is
                     R    : Register_Index)
                     return Real
    is
+      pragma Suppress (Validity_Check);   --  NaN bit patterns are legal
       Even : constant Register_Index := R and 16#FE#;
       Hi   : constant Word_64 := Word_64 (This.Get_R (Even));       --  MSW
       Lo   : constant Word_64 := Word_64 (This.Get_R (Even + 1));   --  LSW
@@ -577,6 +613,7 @@ package body Aqua.CPU is
                      R    : Register_Index;
                      V    : Real)
    is
+      pragma Suppress (Validity_Check);   --  NaN results are legal
       Even : constant Register_Index := R and 16#FE#;
       Bits : constant Word_64 := To_Bits (V);
    begin
