@@ -1,5 +1,6 @@
 private with Ada.Containers.Indefinite_Hashed_Maps;
 private with Ada.Containers.Indefinite_Ordered_Maps;
+private with Ada.Containers.Ordered_Maps;
 private with Ada.Containers.Doubly_Linked_Lists;
 private with Ada.Strings.Hash_Case_Insensitive;
 private with Ada.Strings.Equal_Case_Insensitive;
@@ -197,6 +198,34 @@ private
    type Page_Protection_Array is
      array (Virtual_Page_Address) of Protection_Bits;
 
+   --  Veneers (issue #131). pushj has sixteen bits of word displacement --
+   --  256Kb of reach either way -- and the code segment is bigger than
+   --  that, so a cross-module call can name a routine its instruction
+   --  cannot express. The loader used to truncate the displacement
+   --  silently; now, an out-of-reach pushj is pointed at a VENEER: a
+   --  single 'jmp target' (24 bits of displacement, reach 64Mb) written
+   --  into a small pool that trails the calling module's own code, and so
+   --  is always in reach of the call site. pushj has already pushed the
+   --  frame and set rJ before the veneer's jmp runs, and jmp disturbs
+   --  neither, so the callee and its eventual pop are none the wiser.
+   --
+   --  One pool per loaded code section, keyed by the section's base
+   --  address: the pool serving a site is Veneer_Pools.Floor (site).
+   --  Veneers are shared -- a second call from the same module to the
+   --  same target reuses the slot -- which bounds each pool by the number
+   --  of distinct far targets, not the number of call sites.
+
+   Veneer_Pool_Words : constant := 128;
+
+   type Veneer_Pool is
+      record
+         First : Address_Type := 0;
+         Next  : Address_Type := 0;
+         Limit : Address_Type := 0;
+      end record;
+
+   package Veneer_Pool_Maps is
+     new Ada.Containers.Ordered_Maps (Address_Type, Veneer_Pool);
 
    type Instance is
      new Aqua.MM.Memory_Manager
@@ -213,6 +242,7 @@ private
          Modules       : Module_Maps.Map;
          Refs          : Undefined_Reference_Maps.Map;
          Pending_Refs  : Undefined_Reference_Maps.Map;
+         Veneer_Pools  : Veneer_Pool_Maps.Map;
          Handlers      : Address_Type := 0;
       end record;
 

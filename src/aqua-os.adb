@@ -366,6 +366,28 @@ package body Aqua.OS is
       end loop;
       This.Bounds (Segment) := Dest;
 
+      --  A code section gets a veneer pool at its tail (issue #131): far
+      --  pushj fixups are pointed at 'jmp' veneers written here, and the
+      --  pool trails the section so it is always within the sixteen-bit
+      --  reach of any call site inside it. Reserved by bumping the bound,
+      --  so the overflow check below covers it too.
+
+      if Segment = Code then
+         declare
+            Pool : Veneer_Pool;
+         begin
+            while Dest mod 4 /= 0 loop
+               Dest := Dest + 1;
+            end loop;
+            Pool.First := Dest;
+            Pool.Next := Dest;
+            Dest := Dest + 4 * Veneer_Pool_Words;
+            Pool.Limit := Dest;
+            This.Bounds (Segment) := Dest;
+            This.Veneer_Pools.Insert (Loader.Base, Pool);
+         end;
+      end if;
+
       --  A segment that outgrows the gap to its neighbour would carry on
       --  loading into the neighbour's addresses without any fault -- the
       --  pages there are mapped -- so refuse loudly instead. Found while
@@ -494,6 +516,89 @@ package body Aqua.OS is
    -- Relocate --
    --------------
 
+   ------------------
+   -- Out_Of_Reach --
+   ------------------
+
+   function Out_Of_Reach
+     (Site, Target : Address_Type;
+      Limit_Words  : Word_32)
+      return Boolean
+   is
+      Distance : constant Address_Type :=
+                   (if Target >= Site then Target - Site else Site - Target);
+   begin
+      return Distance / 4 >= Address_Type (Limit_Words);
+   end Out_Of_Reach;
+
+   ----------------
+   -- Get_Veneer --
+   ----------------
+
+   function Get_Veneer
+     (This   : in out Instance'Class;
+      Site   : Address_Type;
+      Target : Address_Type;
+      Name   : String)
+      return Address_Type
+   --  The address of a 'jmp Target' veneer within reach of Site,
+   --  writing one into Site's module's pool if no slot already jumps
+   --  there (issue #131). See the note on Veneer_Pools in the spec.
+   is
+      use Veneer_Pool_Maps;
+
+      function Jump_Word (From : Address_Type) return Word_32
+      --  'jmp Target' as encoded at address From: opcode 16#F0#, or
+      --  16#F1# with the two's-complement low bits for a backward jump,
+      --  matching what Execute_Branch's XYZ convention expects.
+      is (if Target >= From
+          then 16#F0_00_00_00# + (Target - From) / 4
+          else 16#F1_00_00_00#
+             + (2 ** 24 - (From - Target) / 4) mod 2 ** 24);
+
+      Position : constant Cursor := This.Veneer_Pools.Floor (Site);
+   begin
+      if not Has_Element (Position) then
+         raise Constraint_Error with
+           "no veneer pool covers the reference to " & Name
+           & " at " & Aqua.Images.Hex_Image (Word_32 (Site));
+      end if;
+
+      declare
+         Pool : Veneer_Pool := Element (Position);
+         Slot : Address_Type := Pool.First;
+      begin
+         --  A slot already jumping to Target serves any site in the pool's
+         --  module, since the displacement is relative to the SLOT.
+         while Slot < Pool.Next loop
+            declare
+               Existing : Word_32;
+            begin
+               This.Bus.Get_Word_32 (This.Map (Slot), Existing);
+               if Existing = Jump_Word (Slot) then
+                  return Slot;
+               end if;
+            end;
+            Slot := Slot + 4;
+         end loop;
+
+         if Pool.Next >= Pool.Limit then
+            raise Constraint_Error with
+              "veneer pool exhausted resolving " & Name
+              & " for the reference at "
+              & Aqua.Images.Hex_Image (Word_32 (Site))
+              & ": more than" & Integer'Image (Veneer_Pool_Words)
+              & " distinct far targets in one module (issue #131)";
+         end if;
+
+         Slot := Pool.Next;
+         This.Bus.Set_Word_32 (This.Map (Slot), Jump_Word (Slot));
+         Pool.Next := Slot + 4;
+         This.Veneer_Pools.Replace_Element (Position, Pool);
+         return Slot;
+      end;
+   end Get_Veneer;
+
    -----------------------
    -- Check_Fixup_Reach --
    -----------------------
@@ -516,7 +621,7 @@ package body Aqua.OS is
       Distance : constant Address_Type :=
                    (if Target >= Site then Target - Site else Site - Target);
    begin
-      if Distance / 4 >= Address_Type (Limit_Words) then
+      if Out_Of_Reach (Site, Target, Limit_Words) then
          raise Constraint_Error with
            "relocation out of range: " & Name
            & " is" & Address_Type'Image (Distance / 4)
@@ -598,25 +703,38 @@ package body Aqua.OS is
                Loader.OS.Bus.Set_Word_32 (Address, Loader_Value);
             when Relative_XY =>
                declare
-                  Op      : Word_8;
-                  Offset  : constant Word_32 :=
-                              (if Loader_Value >= Loader_Addr
-                               then Loader_Value - Loader_Addr
-                               else (not (Loader_Addr - Loader_Value)) + 1)
-                              / 4;
+                  Op     : Word_8;
+                  Target : Address_Type := Loader_Value;
                begin
                   Loader.OS.Bus.Get_Word_8 (Address, Op);
                   Op := Op - Op mod 2;
 
-                  if Loader_Value < Loader_Addr then
+                  --  Sixteen bits of word displacement. A pushj whose
+                  --  routine is further away than that goes through a
+                  --  'jmp' veneer instead (issue #131); anything else out
+                  --  of reach is refused, since only a call can be
+                  --  redirected without changing its meaning.
+
+                  if Out_Of_Reach (Loader_Addr, Target, 2 ** 16) then
+                     if Op = 16#F2# then
+                        Target :=
+                          Get_Veneer
+                            (Loader.OS.all, Loader_Addr, Target, Name);
+                     end if;
+                     Check_Fixup_Reach (Name, Loader_Addr, Target, 2 ** 16);
+                  end if;
+
+                  if Target < Loader_Addr then
                      Op := Op + 1;
                   end if;
 
-                  Check_Fixup_Reach
-                    (Name, Loader_Addr, Address_Type (Loader_Value), 2 ** 16);
-
                   declare
-                     W : Word_32;
+                     Offset : constant Word_32 :=
+                                (if Target >= Loader_Addr
+                                 then Target - Loader_Addr
+                                 else (not (Loader_Addr - Target)) + 1)
+                                / 4;
+                     W      : Word_32;
                   begin
                      Loader.OS.Bus.Get_Word_32 (Address, W);
                      W :=
@@ -755,24 +873,39 @@ package body Aqua.OS is
 
             when Relative_XY =>
                declare
-                  Offset   : constant Word_32 :=
-                               (if Value >= Address
-                                then Value - Address
-                                else (not (Address - Value)) + 1)
-                               / 4;
-                  W        : Word_32;
-                  Op_Code  : constant Word_8 := Op - Op mod 2;
-                  Op_Value : constant Word_32 :=
-                               (Word_32 (Op_Code)
-                                + (if Value < Address then 1 else 0))
-                               * 2 ** 24;
+                  Op_Code : constant Word_8 := Op - Op mod 2;
+                  Target  : Address_Type := Value;
                begin
-                  Check_Fixup_Reach
-                    (Reference.Name, Address, Address_Type (Value), 2 ** 16);
-                  W := Op_Value
-                    + (Word_32 (R) * 2 ** 16)
-                    + Offset mod 65536;
-                  This.Bus.Set_Word_32 (This.Map (Address), W);
+                  --  As at load time: a far pushj goes through a veneer,
+                  --  anything else far is refused (issue #131).
+
+                  if Out_Of_Reach (Address, Target, 2 ** 16) then
+                     if Op_Code = 16#F2# then
+                        Target :=
+                          Get_Veneer
+                            (This.all, Address, Target, Reference.Name);
+                     end if;
+                     Check_Fixup_Reach
+                       (Reference.Name, Address, Target, 2 ** 16);
+                  end if;
+
+                  declare
+                     Offset   : constant Word_32 :=
+                                  (if Target >= Address
+                                   then Target - Address
+                                   else (not (Address - Target)) + 1)
+                                  / 4;
+                     Op_Value : constant Word_32 :=
+                                  (Word_32 (Op_Code)
+                                   + (if Target < Address then 1 else 0))
+                                  * 2 ** 24;
+                     W        : Word_32;
+                  begin
+                     W := Op_Value
+                       + (Word_32 (R) * 2 ** 16)
+                       + Offset mod 65536;
+                     This.Bus.Set_Word_32 (This.Map (Address), W);
+                  end;
                end;
             when Relative_XYZ =>
                declare
