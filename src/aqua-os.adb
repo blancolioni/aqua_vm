@@ -366,6 +366,29 @@ package body Aqua.OS is
       end loop;
       This.Bounds (Segment) := Dest;
 
+      --  A segment that outgrows the gap to its neighbour would carry on
+      --  loading into the neighbour's addresses without any fault -- the
+      --  pages there are mapped -- so refuse loudly instead. Found while
+      --  hunting #131; not the cause of it, but the same silent-corruption
+      --  shape one size up.
+      declare
+         Limit : constant Address_Type :=
+                   (case Segment is
+                       when Code         => Base_Address (Text),
+                       when Text         => Base_Address (Aqua.OS.Data),
+                       when Aqua.OS.Data => Base_Address (Stack),
+                       when Stack        => Base_Address (Heap),
+                       when Heap         => Heap_Bound);
+      begin
+         if Dest > Limit then
+            raise Constraint_Error with
+              "segment overflow: " & Segment'Image
+              & " has grown to " & Aqua.Images.Hex_Image (Dest)
+              & ", past the start of the next segment at "
+              & Aqua.Images.Hex_Image (Word_32 (Limit));
+         end if;
+      end;
+
       return Loader;
 
    end Load;
@@ -471,6 +494,40 @@ package body Aqua.OS is
    -- Relocate --
    --------------
 
+   -----------------------
+   -- Check_Fixup_Reach --
+   -----------------------
+
+   procedure Check_Fixup_Reach
+     (Name         : String;
+      Site, Target : Address_Type;
+      Limit_Words  : Word_32)
+   --  A Relative_XY fixup has 16 bits of word displacement and a
+   --  Relative_XYZ fixup 24, each doubled by the backward opcode variant.
+   --  A target further away than that cannot be encoded, and both fixup
+   --  paths used to truncate the displacement silently (mod 2**16 or
+   --  2**24), sending the branch -- or, far worse, the pushj -- to a
+   --  well-defined wrong address. That is issue #131: the plugin's code
+   --  segment grew past 16#140000#, exactly 2**16 words from its base,
+   --  and the first cross-module call that spanned the full distance
+   --  landed 256Kb short of its routine. Refuse loudly instead: the
+   --  message names the symbol, which the truncated call never could.
+   is
+      Distance : constant Address_Type :=
+                   (if Target >= Site then Target - Site else Site - Target);
+   begin
+      if Distance / 4 >= Address_Type (Limit_Words) then
+         raise Constraint_Error with
+           "relocation out of range: " & Name
+           & " is" & Address_Type'Image (Distance / 4)
+           & " words from the referencing instruction at "
+           & Aqua.Images.Hex_Image (Word_32 (Site))
+           & ", but the instruction can only encode "
+           & "a displacement below" & Limit_Words'Image
+           & " (issue #131)";
+      end if;
+   end Check_Fixup_Reach;
+
    procedure Relocate
      (Loader     : Loader_Type;
       Sym_Loader : Loader_Type;
@@ -555,6 +612,9 @@ package body Aqua.OS is
                      Op := Op + 1;
                   end if;
 
+                  Check_Fixup_Reach
+                    (Name, Loader_Addr, Address_Type (Loader_Value), 2 ** 16);
+
                   declare
                      W : Word_32;
                   begin
@@ -584,6 +644,9 @@ package body Aqua.OS is
                      Op := Op + 1;
                      Loader.OS.Bus.Set_Word_8 (Address, Op);
                   end if;
+
+                  Check_Fixup_Reach
+                    (Name, Loader_Addr, Address_Type (Loader_Value), 2 ** 24);
 
                   Code := Word_32 (Op) * 2 ** 24
                     + Offset mod 2 ** 24;
@@ -704,6 +767,8 @@ package body Aqua.OS is
                                 + (if Value < Address then 1 else 0))
                                * 2 ** 24;
                begin
+                  Check_Fixup_Reach
+                    (Reference.Name, Address, Address_Type (Value), 2 ** 16);
                   W := Op_Value
                     + (Word_32 (R) * 2 ** 16)
                     + Offset mod 65536;
@@ -726,6 +791,9 @@ package body Aqua.OS is
                                    + (if Value < Address then 1 else 0))
                                   * 2 ** 24;
                   begin
+                     Check_Fixup_Reach
+                       (Reference.Name, Address,
+                        Address_Type (Value), 2 ** 24);
                      W := Op_Value
                        + Offset mod 2 ** 24;
                      This.Bus.Set_Word_32 (This.Map (Address), W);
