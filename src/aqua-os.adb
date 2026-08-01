@@ -121,7 +121,9 @@ package body Aqua.OS is
          Protect (16#100#, 16#1FF#, (True, False, True));
          Protect (16#200#, 16#2FF#, (True, False, False));
          Protect (16#300#, 16#3FF#, (True, True, False));
-         Protect (16#800#, 16#EFF#, (True, True, False));
+         Protect (Virtual_Page_Address (Base_Address (Heap) / Page_Size),
+                  Virtual_Page_Address (Heap_Bound / Page_Size),
+                  (True, True, False));
          Protect (16#400#, 16#7FF#, (True, True, False));
       end;
       return This;
@@ -607,6 +609,20 @@ package body Aqua.OS is
       if Actual_Size > 65536 then
          Aqua.Logging.Log
            ("size too big: " & Aqua.Images.Hex_Image (Actual_Size));
+         return 0;
+      end if;
+
+      --  Refuse rather than hand out an address the protection table does not
+      --  cover. Returning zero is what mm.allocate tests for, so the program
+      --  halts here instead of building objects in unmapped pages and reading
+      --  them back as Void a long way away (#119).
+
+      if Address_Type (Actual_Size) > Heap_Bound - Result then
+         Aqua.Logging.Log
+           ("heap exhausted: " & Aqua.Images.Hex_Image (Result)
+            & " + " & Aqua.Images.Hex_Image (Actual_Size)
+            & " would pass the heap bound "
+            & Aqua.Images.Hex_Image (Word_32 (Heap_Bound)));
          return 0;
       end if;
 
