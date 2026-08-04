@@ -1,0 +1,24 @@
+name = "aqua_vm_driver"
+description = "Standalone driver executable for the Aqua virtual machine"
+version = "0.1.0-dev"
+
+authors = ["Fraser Wilson"]
+maintainers = ["Fraser Wilson <fraser@thewhitelion.eu>"]
+maintainers-logins = ["blancolioni"]
+licenses = "GPL-3.0-or-later"
+website = ""
+tags = []
+
+executables = ["aqua_vm"]
+
+[build-profiles]
+"*" = "development"
+
+[build-switches]
+"*".ada_version = "ada2022"
+
+[[depends-on]]
+aqua_vm = "*"
+
+[[pins]]
+aqua_vm = { path='..' }
