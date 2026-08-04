@@ -2,11 +2,18 @@ with "config/aqua_vm_config.gpr";
 
 project Aqua_Vm is
 
+   for Library_Name use "Aqua_Vm";
+   for Library_Version use Project'Library_Name & ".so." & Aqua_Vm_Config.Crate_Version;
+
    for Source_Dirs use ("src", "config");
    for Object_Dir use "obj/" & Aqua_Vm_Config.Build_Profile;
    for Create_Missing_Dirs use "True";
-   for Exec_Dir use "bin";
-   for Main use ("aqua_vm.adb");
+   for Library_Dir use "lib";
+
+   type Library_Type_Type is ("relocatable", "static", "static-pic");
+   Library_Type : Library_Type_Type :=
+     external ("AQUA_VM_LIBRARY_TYPE", external ("LIBRARY_TYPE", "static"));
+   for Library_Kind use Library_Type;
 
    package Compiler is
       for Default_Switches ("ada") use ("-Og", "-ffunction-sections", "-fdata-sections", "-g", "-fstack-check", "-gnato", "-gnata", "-gnat2022", "-gnatVa", "-gnatwa.Xe", "-gnatyaABbc-defhiIklM79nOprStux");
@@ -19,14 +26,6 @@ project Aqua_Vm is
    package Install is
       for Artifacts (".") use ("share");
    end Install;
-
-   package Builder is
-      for Switches ("ada") use ("-k", "-g", "-s", "-j4");
-   end Builder;
-
-   package Linker is
-      for Switches ("ada") use ("-g");
-   end Linker;
 
 end Aqua_Vm;
 
