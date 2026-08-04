@@ -14,7 +14,8 @@ package body Aqua.Loader is
 
    function Create_CPU
      (Bus                : Aqua.Bus.Reference;
-      Configuration_Path : String := "")
+      Configuration_Path : String := "";
+      Quiet              : Boolean := False)
       return Aqua.CPU.Reference
    is
    begin
@@ -35,7 +36,7 @@ package body Aqua.Loader is
             Device : constant Aqua.Devices.Reference :=
                     Aqua.Devices.Loader.Load (Command, Bus);
          begin
-            if True or else Aqua.Options.Show_Devices then
+            if Aqua.Options.Show_Devices then
                Ada.Text_IO.Put (Device.Name);
                Ada.Text_IO.Set_Col (20);
                Ada.Text_IO.Put (Aqua.Images.Hex_Image (Device.Base));
@@ -50,7 +51,9 @@ package body Aqua.Loader is
       begin
          Aqua.Config.Iterate_Config ("device", Install_Device'Access);
 
-         return This : constant Aqua.CPU.Reference := new Aqua.CPU.Instance do
+         return This : constant Aqua.CPU.Reference :=
+           Aqua.CPU.Create (Quiet)
+         do
             This.Attach_Bus (Bus);
          end return;
       end;

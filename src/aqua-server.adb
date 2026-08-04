@@ -10,15 +10,17 @@ package body Aqua.Server is
 
    function Create
      (Configuration_Path : String;
-      Object_Paths       : String)
+      Object_Paths       : String;
+      Quiet              : Boolean := False)
       return Reference
    is
    begin
       Aqua.Files.Set_Object_Paths (Object_Paths);
       return This : constant Reference := new Instance do
          This.Bus := Aqua.Bus.Create_Bus;
-         This.CPU := Aqua.Loader.Create_CPU (This.Bus, Configuration_Path);
-         This.OS := Aqua.OS.Create (This.Bus);
+         This.CPU :=
+           Aqua.Loader.Create_CPU (This.Bus, Configuration_Path, Quiet);
+         This.OS := Aqua.OS.Create (This.Bus, Quiet);
          This.CPU.Attach_Memory_Manager (This.OS);
          This.CPU.Attach_Debugger (This.OS);
       end return;
