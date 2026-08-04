@@ -169,6 +169,20 @@ package body Aqua.CPU is
       This.Mapping := True;
    end Attach_Memory_Manager;
 
+   ------------
+   -- Create --
+   ------------
+
+   function Create
+     (Quiet : Boolean)
+      return Reference
+   is
+   begin
+      return This : constant Reference := new Instance do
+         This.State.Quiet := Quiet;
+      end return;
+   end Create;
+
    -------------
    -- Execute --
    -------------

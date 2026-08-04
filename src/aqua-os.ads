@@ -24,7 +24,8 @@ package Aqua.OS is
    type Reference is access all Instance'Class;
 
    function Create
-     (Bus : not null access Aqua.Bus.Instance'Class)
+     (Bus   : not null access Aqua.Bus.Instance'Class;
+      Quiet : Boolean := False)
       return Reference;
 
    type Memory_Segment is (Code, Text, Data, Heap, Stack);
@@ -244,6 +245,7 @@ private
          Pending_Refs  : Undefined_Reference_Maps.Map;
          Veneer_Pools  : Veneer_Pool_Maps.Map;
          Handlers      : Address_Type := 0;
+         Quiet         : Boolean;
       end record;
 
    overriding function Map

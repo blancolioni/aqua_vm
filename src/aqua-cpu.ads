@@ -12,6 +12,10 @@ package Aqua.CPU is
 
    type Reference is access all Instance'Class;
 
+   function Create
+     (Quiet : Boolean)
+      return Reference;
+
    procedure Attach_Bus
      (This : in out Instance'Class;
       Bus  : not null access Aqua.Addressable.Instance'Class);
@@ -79,6 +83,7 @@ private
          Halted     : Boolean := False;
          Privileged : Boolean := True;
          Tracing    : Boolean := False;
+         Quiet      : Boolean := False;
          G_B        : Word := 0;
          G_BB       : Word := 0;
          G_D        : Word := 0;

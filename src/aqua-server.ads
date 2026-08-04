@@ -11,7 +11,8 @@ package Aqua.Server is
 
    function Create
      (Configuration_Path : String;
-      Object_Paths       : String)
+      Object_Paths       : String;
+      Quiet              : Boolean := False)
       return Reference;
 
    procedure Install_Device

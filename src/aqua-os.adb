@@ -42,7 +42,9 @@ package body Aqua.OS is
    ------------
 
    function Create
-     (Bus : not null access Aqua.Bus.Instance'Class) return Reference
+     (Bus : not null access Aqua.Bus.Instance'Class;
+      Quiet : Boolean := False)
+      return Reference
    is
       This : constant Reference := new Instance;
 
@@ -88,6 +90,7 @@ package body Aqua.OS is
       end Process;
 
    begin
+      This.Quiet := Quiet;
       This.Bus := Aqua.Bus.Reference (Bus);
       Bus.Scan_Devices (Process'Access);
 
